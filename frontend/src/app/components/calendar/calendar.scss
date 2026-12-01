@@ -121,7 +121,7 @@
     gap: 6px;
     padding: 4px 8px;
     background: #e9f2ff;
-    // Never clip — always show the full single row
+    // Never clip,  always show the full single row
     flex-shrink: 0;
     overflow: visible;
     min-height: 0;
@@ -201,7 +201,7 @@
     background-size: cover;
     background-position: center;
     background-repeat: no-repeat;
-    background-color: #e9f2ff; // matches card header — shown when no image
+    background-color: #e9f2ff; // matches card header, shown when no image
     display: flex;
     flex-direction: column;
     justify-content: flex-end;

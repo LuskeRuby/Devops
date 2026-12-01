@@ -51,7 +51,7 @@ describe('UserService', () => {
     it('reads from sessionStorage on init', () => {
       sessionStorage.setItem('currentUser', JSON.stringify(mockUser));
       service = TestBed.inject(UserService);
-      // Note: singleton — may still be null from first init
+      // Note: singleton may still be null from first init
       // This tests the constructor path
     });
   });
