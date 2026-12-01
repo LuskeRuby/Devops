@@ -67,7 +67,7 @@ public class FamilyService {
      * @param dto      the login payload containing email and password
      * @param response the HTTP response used to attach the refresh token cookie
      * @return a {@link FamilyAuthResponseDto} containing the access token
-     * @throws RuntimeException if the email is not found or the password does not
+     * @throws InvalidCredentialsException if the email is not found or the password does not
      *                          match
      */
     public FamilyAuthResponseDto login(FamilyLoginDto dto, HttpServletResponse response) {
@@ -95,7 +95,7 @@ public class FamilyService {
      * @param response     the HTTP response used to set the new rotated refresh
      *                     token cookie
      * @return a {@link FamilyAuthResponseDto} containing the new access token
-     * @throws RuntimeException if the refresh token is invalid or expired
+     * @throws InvalidCredentialsException if the refresh token is invalid or expired
      */
     public FamilyAuthResponseDto refresh(String refreshToken, HttpServletResponse response) {
         RefreshToken rotated = refreshTokenService.rotateRefreshToken(refreshToken);

@@ -259,7 +259,7 @@ class TaskServiceTest {
         }
 
         @Test
-        @DisplayName("is idempotent — does not re-award points if already completed")
+        @DisplayName("is idempotent, does not re-award points if already completed")
         void doesNotAwardPointsIfAlreadyComplete() {
             try (MockedStatic<SecurityUtils> mockedSecurity = mockStatic(SecurityUtils.class)) {
                 mockedSecurity.when(SecurityUtils::getCurrentUserId).thenReturn(2L);

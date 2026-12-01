@@ -5,7 +5,7 @@ rewards, and the family can chat. Angular SPA/PWA, Spring Boot API, PostgreSQL.
 
 Built in the DTU full stack course and continued in **62582 Complex Systems and DevOps** (autumn 2026).
 
-## Screenshots a
+## Screenshots
 
 **Family login** — one account per household.
 
@@ -44,6 +44,24 @@ Chat messages are saved in PostgreSQL and then published through RabbitMQ (Sprin
 so every backend instance shares one broker and all browsers see all messages. In development and in the
 tests the backend uses Spring's in-memory broker instead (`APP_BROKER_MODE=simple`, the default).
 
+### Access rules
+
+A family logs in with one account and then picks a member; the member's role (`PARENT` or `CHILD`) is in the
+JWT. The member endpoints in `UserController` are guarded with `@PreAuthorize` and the rules in
+`common/security/UserAuthorization.java` (method security is enabled in `SecurityConfig`):
+
+| Rule | Who |
+|---|---|
+| See a member (`canAccessUser`) | a parent, or the member itself, and only within the caller's own family |
+| Change or delete a member (`canManageUser`) | parents in the same family |
+| List the family (`canListFamily`) | every member of that family, parent or child |
+| Create a member (`canCreateUser`) | a parent, or the family account before a member is chosen (first setup) |
+| Check a PIN (`canValidatePin`) | any caller in the same family, so a child can unlock its own profile |
+
+A wrong PIN answers `400` with a message (`InvalidPinException`) instead of `401`, so the frontend no longer
+logs the whole family out when someone mistypes a PIN. Refresh tokens issued at family login work without a
+chosen member.
+
 | Part | Tech | Folder |
 |---|---|---|
 | Frontend | Angular 21 (standalone components), Angular Material, angular-calendar, STOMP client, service worker (production builds only) | `frontend/` |
@@ -63,8 +81,8 @@ backend/src/main/java/backend/
 ├── image/       image upload and download
 └── common/
     ├── config/      Spring Security, CORS, WebSocket
-    ├── security/    JWT filter/util, WebSocket auth, refresh tokens
-    └── exception/   global exception handler
+    ├── security/    JWT filter/util, WebSocket auth, refresh tokens, UserAuthorization (access rules)
+    └── exception/   global exception handler (also InvalidPinException)
 backend/src/test/java/backend/   unit tests (*Test) and Testcontainers integration tests (*IT)
 
 frontend/src/app/
@@ -119,6 +137,30 @@ Flyway (`backend/src/main/resources/db/migration`) owns the schema, so data now 
 > **Upgrading an existing checkout:** if your dev database was created by the old `create-drop` setup,
 > Flyway refuses to start on it. Run `docker compose down -v` once, then `docker compose up`.
 The seeded families have no known passwords, so they are for looking at data, not for logging in.
+
+### Monitoring locally (optional)
+
+The same tools as in production (Prometheus, Grafana, Loki, Alloy, node-exporter) can run next to the dev
+stack. List the three compose files and give Grafana an admin password (dev only):
+
+```bash
+GRAFANA_ADMIN_PASSWORD=admin docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.monitoring.yml up
+```
+
+```powershell
+$env:GRAFANA_ADMIN_PASSWORD = "admin"
+docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.monitoring.yml up
+```
+
+| Service | URL |
+|---|---|
+| Grafana | http://localhost:3000 (user `admin`; Prometheus and Loki are provisioned as data sources, plus a JVM dashboard) |
+| Prometheus | http://localhost:9090 |
+| Loki | http://localhost:3100 (query it from Grafana) |
+| Alloy | http://localhost:12345 |
+
+The nginx exporter reads `stub_status` from the nginx frontend image; with `ng serve` in dev it has nothing to
+read, so its target shows as down there.
 
 ## Run parts on the host (without the app containers)
 
@@ -198,7 +240,7 @@ feature/* or fix/* ──PR──> main ──push──> images ─> e2e ─> s
 
 | Step | Trigger | Workflow | What happens |
 |---|---|---|---|
-| 1. Pull request | PR to `main` | `pr.yml` | Backend `./mvnw verify` (unit + integration tests), frontend lint, Prettier, unit tests and production build. Required to merge. |
+| 1. Pull request | PR to `main` | `pr.yml` | Backend `./mvnw verify` (unit + integration tests), frontend lint, Prettier, unit tests and production build. Also renders every compose combination (dev, CI, Server A and B, with and without monitoring), fails if a production container has no log cap or if Server B would start without `GRAFANA_ADMIN_PASSWORD`, and checks the Prometheus, Alloy and Loki configs. Required to merge. |
 | 2. Main | push to `main` | `main-to-staging.yml` | Build the backend and frontend images and push them to `ghcr.io/luskeruby/devops-<app>:<commit sha>`. Start exactly those images with `docker-compose.ci.yml` and run the Playwright tests (`e2e/`). If they pass, fast-forward the `staging` branch to the commit (`git push origin HEAD:staging` with `GITHUB_TOKEN`). One promotion runs at a time (`concurrency`); if `staging` already contains the commit, the step does nothing. |
 | 3. Staging | after step 2 | `staging.yml` | Load tests. Only a stub for now. |
 | 4. Release | push of a tag `vX.Y.Z` | `release.yml` | Check that the tag is a plain `vX.Y.Z` and that its commit is on `staging`. Add the version as a tag to the existing `:<sha>` images (`docker buildx imagetools create`, no rebuild). Deploy to both production servers with `environment: production`. |
@@ -292,6 +334,26 @@ Both servers need Docker with the Compose plugin and an SSH user that may run it
 that user's `authorized_keys`, port 22 reachable from GitHub, and the WireGuard tunnel up before Docker
 starts (the backend, Postgres and RabbitMQ publish ports on the tunnel addresses).
 
+#### Hardening (nginx)
+
+`frontend/nginx.conf.template` limits what reaches the backend. Everything below applies to the public 443
+server only; the internal port 8080 (not published, used by Docker's health check `/healthz` and the nginx
+exporter `/stub_status`) is never limited.
+
+| What | Setting |
+|---|---|
+| Login and PIN | at most 5 requests per minute per IP (burst 5) on `/api/families/login` and `/api/users/{id}/validate-pin`, then `429` |
+| Connections | at most 30 open connections per IP (WebSockets count), then `429` |
+| HTTP methods | `/api/` allows only GET, POST, PUT, DELETE; `/websocket` only GET; anything else gets `403` |
+| Request size and timeouts | body at most 2 MB (room for the 1 MB image limit), 10 s header/body timeouts, 15 s keep-alive |
+| TLS | TLS 1.2 and 1.3 only, ECDHE with AEAD ciphers (forward secrecy), no session tickets |
+| Headers | `server_tokens off`; `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy` |
+| Content Security Policy | in **report-only** mode: violations show in the browser console, nothing is blocked yet |
+| Dotfiles | `.git`, `.env` and other dot paths are denied |
+
+A `location` with its own `add_header` drops all the security headers, so do not add one there. There is no
+HSTS: browsers ignore it on an IP address, and it can lock users out while the certificate is self-signed.
+
 #### Monitoring and disk space
 
 | Server | Runs | Reachable from |
@@ -376,7 +438,9 @@ deploy reads these secrets and variables (repository or `production` environment
 Known gaps: the deploy trusts the servers' SSH host keys on first use (`ssh-keyscan`) instead of pinned
 keys; the load test is a stub; and there is no automatic rollback (to go back, tag and release an older
 staging commit). RabbitMQ is a single node: if it stops, chat stops until it is back (the backend and the
-browsers reconnect by themselves).
+browsers reconnect by themselves). The rate limit is per IP, not per account, so a lockout per account is still
+needed in the app (backlog H3). The Content Security Policy is report-only, and HSTS waits for a domain with a
+trusted certificate.
 
 ## Line endings
 

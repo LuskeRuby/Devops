@@ -85,7 +85,7 @@ server {
         deny all;
     }
 
-    # SPA fallback — all routes serve index.html
+    # SPA fallback: all routes serve index.html
     location / {
         try_files $uri $uri/ /index.html;
     }
